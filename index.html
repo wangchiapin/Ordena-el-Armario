@@ -178,6 +178,7 @@ html{color-scheme:light}
   button:active{transform:scale(0.96);}
   .btn-primary{background:var(--brick);color:#fff;}
   .btn-secondary{background:var(--paper-deep);color:var(--ink);}
+  .btn-share{background:#fff;color:var(--ink);border:2px solid var(--ink);width:100%;}
   button:disabled{opacity:0.45;cursor:not-allowed;}
   .speed-select{
     font-family:inherit;
@@ -587,6 +588,7 @@ html{color-scheme:light}
       <div class="save-status" id="saveStatus"></div>
       <div class="text-aid-note" id="textAidNote" data-i18n="textAidNote"></div>
     </div>
+    <div class="modal-row"><button class="btn-share" id="shareBtn" type="button"></button></div>
     <div class="modal-row">
       <button class="btn-secondary" id="endRankBtn" data-i18n="ranking"></button>
       <button class="btn-primary" id="restartBtn" data-i18n="playAgain"></button>
@@ -1327,6 +1329,69 @@ function finishGame(){
   });
 }
 
+/* ============ 分享成績（統一規則見 game-kit parts/share.js：結算畫面「再玩一次」那排的正上方）============
+   這款比時間和錯誤次數、沒有分數，所以分享的句子寫「用多少時間、錯幾次完成」；一定是玩完才會出現，不需要藏。 */
+/* SHARE-BEGIN（HGShare：來自 game-kit parts/share.js） */
+const HGShare = (() => {
+  async function copyText(s) {
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(s); return true; } } catch (e) {}
+    try {
+      const ta = document.createElement('textarea'); ta.value = s; ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta); ta.select();
+      const r = document.execCommand('copy'); ta.remove(); return !!r;
+    } catch (e) { return false; }
+  }
+  async function send({ title, text, url }) {
+    if (navigator.share) {
+      try { await navigator.share({ title, text, url }); return 'shared'; }
+      catch (e) { if (e && e.name === 'AbortError') return 'aborted'; }   // 其他錯誤改走複製
+    }
+    return (await copyText(text + '\n' + url)) ? 'copied' : 'failed';
+  }
+  return { copyText, send };
+})();
+/* SHARE-END */
+const SHARE_URL = 'https://wangchiapin.github.io/Ordena-el-Armario/?ref=share';   // 公開頁＋分享記號；不帶其他參數
+const SHARE_TXT = {
+  es: { share: 'Compartir resultado', copied: 'Copiado, ¡pégalo a un amigo!', failed: 'No se pudo copiar' },
+  en: { share: 'Share result', copied: 'Copied — paste it to a friend!', failed: 'Could not copy' },
+  zh: { share: '分享成績', copied: '已複製，可以貼給朋友', failed: '複製失敗' },
+  zhs: { share: '分享成绩', copied: '已复制，可以贴给朋友', failed: '复制失败' }
+};
+function shareTxt(k){ return SHARE_TXT[settings.lang === 'zh' && settings.script === 'simp' ? 'zhs' : settings.lang][k]; }
+function shareName(){ try { return (localStorage.getItem('ordena_name') || '').trim().slice(0, 14); } catch(e){ return ''; } }
+function shareMessage(secs, errors){   // 一句話：依語言設定；有暱稱才帶暱稱
+  const nm = shareName(), tm = fmt(secs);
+  if (settings.lang === 'es') {
+    const er = errors === 0 ? 'sin errores' : errors === 1 ? 'con 1 error' : 'con ' + errors + ' errores';
+    return (nm ? nm + ' terminó' : '¡Terminé') + ' Ordena el Armario (收納小達人) en ' + tm + ' ' + er + (nm ? '. ' : '! ') + '¿Puedes superarme?';
+  }
+  if (settings.lang === 'en') {
+    const er = errors === 0 ? 'with no mistakes' : errors === 1 ? 'with 1 mistake' : 'with ' + errors + ' mistakes';
+    return (nm ? nm + ' finished' : 'I finished') + ' Ordena el Armario (收納小達人) in ' + tm + ' ' + er + (nm ? '. ' : '! ') + 'Can you beat me?';
+  }
+  const simp = settings.script === 'simp';
+  const game = simp ? '收纳小达人' : '收納小達人';
+  const er = errors === 0 ? (simp ? '全部答对' : '全部答對') : (simp ? '错 ' : '錯 ') + errors + ' 次';
+  return (nm || '我') + '在「' + game + '」用 ' + tm + ' 完成，' + er + (simp ? '，你能超越我吗？' : '，你能超越我嗎？');
+}
+let shareBusy = false, shareTimer = 0;
+function renderShareBtn(){ if (!shareTimer) $('shareBtn').textContent = shareTxt('share'); }
+$('shareBtn').addEventListener('click', async () => {
+  if (shareBusy || !lastResult) return;
+  shareBusy = true;
+  try {
+    const g = settings.script === 'simp' ? '收纳小达人' : '收納小達人';
+    const r = await HGShare.send({ title: g + ' · Ordena el Armario', text: shareMessage(lastResult.secs, lastResult.errors), url: SHARE_URL });
+    if (r === 'copied' || r === 'failed') {
+      $('shareBtn').textContent = shareTxt(r);
+      clearTimeout(shareTimer);
+      shareTimer = setTimeout(() => { shareTimer = 0; $('shareBtn').textContent = shareTxt('share'); }, 2200);
+    }
+  } finally { shareBusy = false; }
+});
+
 function renderEndCard(){
   if (!lastResult) return;
   $('finalTime').textContent = fmt(lastResult.secs);
@@ -1335,6 +1400,7 @@ function renderEndCard(){
   const st = lastResult.status;
   $('saveStatus').textContent = typeof st === 'function' ? st() : (st ? t(st) : '');
   $('saveBtn').disabled = lastResult.saved || lastResult.saving;
+  renderShareBtn();
 }
 
 /* ---- Firebase ---- */
@@ -1584,6 +1650,18 @@ applyAll();
     try { return String(Intl.DateTimeFormat().resolvedOptions().timeZone || '').slice(0, 64); } catch (e) { return ''; }
   }
   var TZ = tzName();
+  /* ref：這個訪客是從哪裡進來的記號（例如 ?ref=share＝朋友分享的連結）。
+     只收英數字、底線、連字號，最長 16 字，統一小寫；其他一律忽略（規則也限制 1～16 字串）。
+     網址有 ?ref= 就記下並暫存在這個分頁（sessionStorage，同分頁的 iframe 讀得到、分頁關掉就消失）；
+     沒有就讀暫存。所以「首頁收到記號、遊戲頁（iframe）才寫紀錄」也記得到。 */
+  function cleanRef(x) { x = String(x == null ? '' : x).trim().toLowerCase(); return /^[a-z0-9_-]{1,16}$/.test(x) ? x : ''; }
+  function refName() {
+    var r = '';
+    try { r = cleanRef(new URLSearchParams(location.search).get('ref')); } catch (e) {}
+    try { if (r) sessionStorage.setItem('hg.ref', r); else r = cleanRef(sessionStorage.getItem('hg.ref')); } catch (e) {}
+    return r;
+  }
+  var REF = refName();
 
   function gid() { try { return (HG.gameFn ? HG.gameFn() : GAME) || GAME; } catch (e) { return GAME; } } // taiwan-life 這類共用引擎的遊戲可改寫 HGPlays.gameFn
   function day() { // 以台灣時間（UTC+8）算「哪一天」，方便老師對帳
@@ -1625,6 +1703,7 @@ applyAll();
         var id = d + '_' + g + '_' + L.uid;
         var v = { game: g, day: d, uid: L.uid, at: L.F.serverTimestamp() };
         if (TZ) v.tz = TZ;
+        if (REF) v.ref = REF;
         return L.F.setDoc(L.F.doc(L.db, 'visits', id), v)
           .then(function () { ls(key, d); });
       }).catch(function () {});
@@ -1637,6 +1716,7 @@ applyAll();
         var data = { game: gid(), level: mine.level, uid: L.uid, name: getName(name), day: day(),
                      startedAt: L.F.serverTimestamp(), done: false };
         if (TZ) data.tz = TZ;
+        if (REF) data.ref = REF;
         return L.F.addDoc(L.F.collection(L.db, 'plays'), data).then(function (ref) {
           mine.id = ref.id; if (mine.pendingEnd) HG._finish(mine, mine.pendingEnd);
         });
